@@ -172,7 +172,7 @@ def card_html(item, bg, top, bottom, photo=None):
         head, sub = [x.strip() for x in title.split(":", 1)]
     e = html.escape
     photo_html = f'<div id="ph"><img src="{os.path.basename(photo)}"></div>' if photo else ""
-    start, extra = (96, 190 + 660) if photo else (124, 190)
+    start, extra = (78, 190 + 660) if photo else (92, 190)
     sub_html = f'<span class="hl">{e(sub)}</span>' if sub else ""
     head_html = e(head) + (":" if sub else "")
     return f"""<!doctype html><html dir="rtl"><head><meta charset="utf-8"><style>
@@ -185,18 +185,18 @@ def card_html(item, bg, top, bottom, photo=None):
 html,body{{width:1080px;height:1920px;overflow:hidden}}
 body{{background:url({bg}) 0 0/1080px 1920px no-repeat;font-family:P,sans-serif;color:#0b4a2a}}
 #box{{position:absolute;right:95px;left:95px;top:{top}px;height:{bottom-top}px;display:flex;flex-direction:column}}
-.kick{{font-weight:700;font-size:44px;color:#127a3e}}
+.kick{{font-weight:700;font-size:40px;color:#127a3e;text-align:center}}
 #mid{{flex:1;display:flex;flex-direction:column;justify-content:center}}
-#h{{font-weight:700;font-size:118px;line-height:1.32;color:#0b4a2a}}
+#h{{font-weight:700;font-size:92px;line-height:1.4;color:#0b4a2a;text-align:center;padding:0 20px}}
 .hl{{display:block;color:#127a3e}}
-.bar{{width:150px;height:6px;background:#b8924a;border-radius:3px;margin-top:46px}}
-.time{{margin-top:30px;font-weight:500;font-size:38px;color:#127a3e}}
-.foot{{font-size:31px;color:#666}}
+.bar{{width:150px;height:6px;background:#b8924a;border-radius:3px;margin:46px auto 0}}
+.time{{margin-top:30px;font-weight:500;font-size:36px;color:#127a3e;text-align:center}}
+.foot{{font-size:30px;color:#666;text-align:center}}
 #ph{{margin-top:44px;height:600px;border-radius:30px;padding:10px;background:#fffaf0;
      box-shadow:0 0 0 2px #c9a85c, 0 18px 40px rgba(11,74,42,.16)}}
 #ph img{{width:100%;height:100%;object-fit:cover;border-radius:22px;display:block}}
 </style></head><body><div id="box">
-<div class="kick">{e(kicker_for(item["title"], item["source"]))}</div>
+<div class="kick">{e(item["source"] or "")}</div>
 <div id="mid"><div id="h">{head_html}{sub_html}</div>{photo_html}<div class="bar"></div>
 <div class="time">{hh} {ampm} · بتوقيت الرياض</div></div>
 <div class="foot">{date}  |  المصدر: {e(item["source"] or "-")}</div></div>
