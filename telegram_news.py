@@ -42,6 +42,77 @@ def parse(xml_bytes):
             out.append({"title": title, "link": link, "source": src, "ts": ts})
     return out
 
+def bing_url(q):
+    return ("https://www.bing.com/news/search?format=rss&setlang=ar&cc=SA&q="
+            + urllib.parse.quote(q))
+
+def parse_bing(xml_bytes):
+    """أخبار Bing: فيها صورة لكل خبر ورابط الناشر الأصلي"""
+    out = []
+    root = ET.fromstring(xml_bytes)
+    for it in root.iter("item"):
+        title = (it.findtext("title") or "").strip()
+        link = (it.findtext("link") or "").strip()
+        try:
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(link).query)
+            if q.get("url"):
+                link = q["url"][0]
+        except Exception:
+            pass
+        src = img = ""
+        for ch in it:
+            tag = ch.tag.split("}")[-1]
+            if tag == "Source":
+                src = (ch.text or "").strip()
+            elif tag == "Image":
+                img = (ch.text or "").strip()
+        if img:
+            img = img.replace("http://", "https://") + "&w=1200&h=800&c=14"
+        pub = it.findtext("pubDate")
+        try:
+            ts = parsedate_to_datetime(pub).timestamp() if pub else time.time()
+        except Exception:
+            ts = time.time()
+        if title:
+            out.append({"title": title.rstrip(".… "), "link": link, "source": src, "ts": ts, "image": img})
+    return out
+
+def similar(a, b):
+    wa, wb = words(a), words(b)
+    if not wa or not wb:
+        return False
+    return len(wa & wb) / min(len(wa), len(wb)) >= 0.6
+
+def get_image(item):
+    """يجيب صورة الخبر: أول شي الصورة الأصلية من موقع الخبر، وإذا ما لقى صورة Bing"""
+    cands = []
+    link = item.get("link", "")
+    if link and "news.google.com" not in link and "bing.com" not in link:
+        try:
+            page = fetch(link)[:400000].decode("utf-8", "ignore")
+            m = (re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)', page)
+                 or re.search(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image', page))
+            if m:
+                cands.append(html.unescape(m.group(1)))
+        except Exception as e:
+            print("ما قدرت أفتح صفحة الخبر:", e)
+    if item.get("image"):
+        cands.append(item["image"])
+    for u in cands:
+        try:
+            if u.startswith("//"):
+                u = "https:" + u
+            data = fetch(u)
+            if len(data) < 8000 or not (data[:3] == b"\xff\xd8\xff" or data[:4] == b"\x89PNG" or data[8:12] == b"WEBP"):
+                continue
+            ext = ".png" if data[:4] == b"\x89PNG" else (".webp" if data[8:12] == b"WEBP" else ".jpg")
+            path = os.path.join(HERE, f"_img_{uuid.uuid4().hex[:8]}{ext}")
+            open(path, "wb").write(data)
+            return path
+        except Exception as e:
+            print("تعذر تنزيل الصورة:", e)
+    return None
+
 def norm(t):
     t = re.sub(r"\s+-\s+[^-]+$", "", t)          # شيل اسم المصدر من آخر العنوان
     return re.sub(r"[^\w]", "", t)[:60]
@@ -91,7 +162,7 @@ def kicker_for(t, source):
             return f"{lab}  |  {source}" if source else lab
     return source or "خبر"
 
-def card_html(item, bg, top, bottom):
+def card_html(item, bg, top, bottom, photo=None):
     ts = time.gmtime(item["ts"] + 3 * 3600)
     date = f"{DAYS[ts.tm_wday]} {ts.tm_mday} {MONTHS[ts.tm_mon-1]} {ts.tm_year}"
     hh = time.strftime("%I:%M", ts).lstrip("0"); ampm = "صباحاً" if ts.tm_hour < 12 else "مساءً"
@@ -100,6 +171,8 @@ def card_html(item, bg, top, bottom):
     if ":" in title and len(title.split(":", 1)[0]) > 6:
         head, sub = [x.strip() for x in title.split(":", 1)]
     e = html.escape
+    photo_html = f'<div id="ph"><img src="{os.path.basename(photo)}"></div>' if photo else ""
+    start, extra = (96, 190 + 660) if photo else (124, 190)
     sub_html = f'<span class="hl">{e(sub)}</span>' if sub else ""
     head_html = e(head) + (":" if sub else "")
     return f"""<!doctype html><html dir="rtl"><head><meta charset="utf-8"><style>
@@ -119,14 +192,17 @@ body{{background:url({bg}) 0 0/1080px 1920px no-repeat;font-family:P,sans-serif;
 .bar{{width:150px;height:6px;background:#b8924a;border-radius:3px;margin-top:46px}}
 .time{{margin-top:30px;font-weight:500;font-size:38px;color:#127a3e}}
 .foot{{font-size:31px;color:#666}}
+#ph{{margin-top:44px;height:600px;border-radius:30px;padding:10px;background:#fffaf0;
+     box-shadow:0 0 0 2px #c9a85c, 0 18px 40px rgba(11,74,42,.16)}}
+#ph img{{width:100%;height:100%;object-fit:cover;border-radius:22px;display:block}}
 </style></head><body><div id="box">
 <div class="kick">{e(kicker_for(item["title"], item["source"]))}</div>
-<div id="mid"><div id="h">{head_html}{sub_html}</div><div class="bar"></div>
+<div id="mid"><div id="h">{head_html}{sub_html}</div>{photo_html}<div class="bar"></div>
 <div class="time">{hh} {ampm} · بتوقيت الرياض</div></div>
 <div class="foot">{date}  |  المصدر: {e(item["source"] or "-")}</div></div>
 <script>
 document.fonts.ready.then(()=>{{const h=document.getElementById('h'),m=document.getElementById('mid');
-let s=124;h.style.fontSize=s+'px';while(s>56&&(h.offsetHeight+190>m.clientHeight)){{s-=4;h.style.fontSize=s+'px';}}
+let s={start};h.style.fontSize=s+'px';while(s>50&&(h.offsetHeight+{extra}>m.clientHeight)){{s-=4;h.style.fontSize=s+'px';}}
 document.title='ok';}});
 </script></body></html>"""
 
@@ -136,7 +212,7 @@ def find_chrome():
             return shutil.which(c)
     return None
 
-def render_card(item):
+def render_card(item, photo=None):
     chrome = find_chrome()
     if not chrome:
         return None
@@ -144,7 +220,7 @@ def render_card(item):
     bg, top, bottom = TEMPLATES[day % len(TEMPLATES)]   # يتغير الشكل يومياً
     page = os.path.join(HERE, f"_card_{uuid.uuid4().hex[:8]}.html")
     out = page.replace(".html", ".png")
-    open(page, "w", encoding="utf-8").write(card_html(item, bg, top, bottom))
+    open(page, "w", encoding="utf-8").write(card_html(item, bg, top, bottom, photo))
     try:
         subprocess.run([chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--hide-scrollbars",
                         "--force-device-scale-factor=1", "--window-size=1080,1920",
@@ -244,7 +320,11 @@ def send_video(item, v):
 def send(item):
     caption = (f"🔴 <b>{html.escape(clean_title(item['title']))}</b>\n"
                f"<a href=\"{html.escape(item['link'])}\">اقرأ الخبر</a>")
-    card = render_card(item)
+    photo = get_image(item)
+    card = render_card(item, photo)
+    if photo:
+        try: os.remove(photo)
+        except Exception: pass
     if card:
         try:
             if send_photo(card, caption):
@@ -268,18 +348,30 @@ def main():
         state = {"seen": [], "first_run_done": False}
     seen = set(state["seen"])
     items, keys = [], set()
+    def add(it):
+        k = hashlib.md5(norm(it["title"]).encode()).hexdigest()[:12]
+        if k in keys:
+            return
+        for o in items:                       # نفس الخبر من مصدر ثاني؟ ندمجهم
+            if similar(o["title"], it["title"]):
+                if it.get("image") and not o.get("image"):
+                    o["image"] = it["image"]
+                    if "news.google.com" in o["link"]:
+                        o["link"] = it["link"]
+                keys.add(k); return
+        keys.add(k); it["key"] = k; items.append(it)
     for q in QUERIES:
-        try:
-            for it in parse(fetch(feed_url(q))):
-                k = hashlib.md5(norm(it["title"]).encode()).hexdigest()[:12]
-                if k in keys:
-                    continue
-                keys.add(k); it["key"] = k; items.append(it)
-        except Exception as e:
-            print("تعذر جلب:", q, e)
+        for url, parser in ((bing_url(q), parse_bing), (feed_url(q), parse)):
+            try:
+                for it in parser(fetch(url)):
+                    add(it)
+            except Exception as e:
+                print("تعذر جلب:", q, e)
+    recent = state.get("recent", [])
     cutoff = time.time() - MAX_AGE_HOURS * 3600
     fresh = sorted([i for i in items if i["key"] not in seen and i["ts"] >= cutoff
-                    and is_important(i["title"]) and is_saudi(i["title"], i["source"])], key=lambda i: i["ts"])
+                    and is_important(i["title"]) and is_saudi(i["title"], i["source"])
+                    and not any(similar(i["title"], r) for r in recent)], key=lambda i: i["ts"])
     if not state.get("first_run_done"):
         fresh = fresh[-3:]   # أول مرة: أحدث ٣ بس، بدون إغراق
     pending = state.get("pending", [])
@@ -289,6 +381,7 @@ def main():
         try:
             send(it); sent += 1; time.sleep(1)
             pending.append({"title": it["title"], "ts": it["ts"], "sent_at": time.time()})
+            recent.append(it["title"])
         except Exception as e:
             print("فشل الإرسال:", e)
     # دوّر على مقطع رسمي للأخبار اللي انرسلت (المقطع أحياناً ينزل بعد الخبر بساعات)
@@ -308,7 +401,7 @@ def main():
         pending = still
     seen.update(i["key"] for i in items)
     state = {"seen": list(seen)[-3000:], "first_run_done": True,
-             "pending": pending[-50:], "used_videos": list(used)[-500:]}
+             "pending": pending[-50:], "used_videos": list(used)[-500:], "recent": recent[-300:]}
     os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
     json.dump(state, open(STATE_FILE, "w", encoding="utf-8"), ensure_ascii=False)
     print(f"أُرسل {sent} خبر")
