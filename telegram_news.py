@@ -50,6 +50,19 @@ def norm(t):
 EXTRA = ["مؤتمر", "منتدى", "قمة", "إطلاق", "اطلاق", "تطلق", "يطلق", "اتفاقية", "اتفاقيه",
          "رؤية 2030", "رؤية المملكة", "رؤيه 2030"]
 
+# لازم الخبر يخص السعودية (أو مصدره سعودي)
+SAUDI_WORDS = ["السعودية", "السعودي", "المملكة", "سعودي", "ولي العهد", "خادم الحرمين", "الملك سلمان",
+               "محمد بن سلمان", "الرياض", "جدة", "مكة", "المدينة المنورة", "الدمام", "نيوم", "رؤية 2030",
+               "واس", "صندوق الاستثمارات", "أرامكو", "ارامكو", "مجلس الوزراء", "وزير الخارجية فيصل",
+               "فيصل بن فرحان", "أمير منطقة", "امير منطقة", "الشورى", "الحرمين"]
+SAUDI_SOURCES = ["واس", "سبق", "عكاظ", "الرياض", "الوطن", "المدينة", "اليوم", "مكة", "الاقتصادية",
+                 "الشرق الأوسط", "العربية", "الإخبارية", "عاجل", "المواطن", "أخبار 24", "الحدث", "SPA", "Arab News",
+                 "Saudi Gazette"]
+
+def is_saudi(t, source=""):
+    t = t.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+    return any(w in t for w in SAUDI_WORDS) or any(src.lower() in (source or "").lower() for src in SAUDI_SOURCES)
+
 def is_important(t):
     t = t.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
     return any(k in t for k in KEYWORDS) or any(w in t for w in EXTRA)
@@ -66,7 +79,8 @@ TEMPLATES = [("card_bg1.jpg", 400, 1690), ("card_bg2.jpg", 380, 1660)]
 
 def clean_title(t):
     t = re.sub(r"\s+[-|–]\s+[^-|–]+$", "", t).strip()
-    t = re.sub(r"^\s*(عاجل|حصري|حصرياً|حصريا|خاص)\s*[:|-]\s*", "", t)
+    t = re.sub(r"^\s*(عاجل|حصري|حصرياً|حصريا|خاص)\s*[:|\-–.،|]+\s*", "", t)
+    t = re.sub(r"^\s*(عاجل|حصري|حصرياً|حصريا|خاص)\s+", "", t)
     return t
 
 def kicker_for(t, source):
@@ -265,7 +279,7 @@ def main():
             print("تعذر جلب:", q, e)
     cutoff = time.time() - MAX_AGE_HOURS * 3600
     fresh = sorted([i for i in items if i["key"] not in seen and i["ts"] >= cutoff
-                    and is_important(i["title"])], key=lambda i: i["ts"])
+                    and is_important(i["title"]) and is_saudi(i["title"], i["source"])], key=lambda i: i["ts"])
     if not state.get("first_run_done"):
         fresh = fresh[-3:]   # أول مرة: أحدث ٣ بس، بدون إغراق
     pending = state.get("pending", [])
