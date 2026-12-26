@@ -311,6 +311,16 @@ def match_video(item, vids, used):
             best, score = v, common
     return best
 
+# مناسبات نبي مقاطعها حتى لو ما انرسل عنها خبر
+VIDEO_EVENTS = ["تكريم", "يكرم", "تكرم", "تكرّم", "يكرّم", "تدشين", "يدشن", "تدشن", "افتتاح", "يفتتح", "تفتتح",
+                "حفل", "تخريج", "يرعى", "رعاية", "يستقبل", "استقبال", "توقيع", "كلمة", "قمة", "مؤتمر", "منتدى",
+                "إطلاق", "يطلق", "تطلق", "اتفاقية", "رؤية 2030", "عاجل"]
+MAX_VIDEOS_PER_RUN = 3
+
+def video_is_wanted(v):
+    t = v["title"].translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+    return any(w in t for w in VIDEO_EVENTS)
+
 def send_video(item, v):
     text = (f"🎥 <b>مقطع رسمي عن الخبر</b>\n{html.escape(v['title'])}\n"
             f"📺 {html.escape(v['channel'])}\nhttps://www.youtube.com/watch?v={v['id']}")
@@ -386,8 +396,8 @@ def main():
             print("فشل الإرسال:", e)
     # دوّر على مقطع رسمي للأخبار اللي انرسلت (المقطع أحياناً ينزل بعد الخبر بساعات)
     pending = [x for x in pending if time.time() - x["sent_at"] < VIDEO_WAIT_HOURS * 3600]
+    vids = fetch_videos()
     if pending:
-        vids = fetch_videos()
         still = []
         for x in pending:
             v = match_video(x, vids, used)
@@ -399,9 +409,25 @@ def main():
                     print("فشل إرسال المقطع:", e)
             still.append(x)
         pending = still
+    # مقاطع رسمية لمناسبات مهمة (تكريم، تدشين، افتتاح...) حتى لو ما فيه خبر
+    first_videos = not state.get("videos_started")
+    nv = 0
+    for v in sorted(vids, key=lambda v: v["ts"]):
+        if v["id"] in used:
+            continue
+        if first_videos or time.time() - v["ts"] > MAX_AGE_HOURS * 3600:
+            used.add(v["id"]); continue          # أول مرة: لا نرسل القديم
+        if video_is_wanted(v) and nv < MAX_VIDEOS_PER_RUN:
+            try:
+                send_raw(f"🎥 <b>{html.escape(v['title'])}</b>\n📺 {html.escape(v['channel'])}\n"
+                         f"https://www.youtube.com/watch?v={v['id']}")
+                nv += 1; print("أُرسل مقطع مناسبة:", v["title"])
+            except Exception as e:
+                print("فشل إرسال المقطع:", e)
+        used.add(v["id"])
     seen.update(i["key"] for i in items)
     state = {"seen": list(seen)[-3000:], "first_run_done": True,
-             "pending": pending[-50:], "used_videos": list(used)[-500:], "recent": recent[-300:]}
+             "pending": pending[-50:], "used_videos": list(used)[-500:], "recent": recent[-300:], "videos_started": True}
     os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
     json.dump(state, open(STATE_FILE, "w", encoding="utf-8"), ensure_ascii=False)
     print(f"أُرسل {sent} خبر")
