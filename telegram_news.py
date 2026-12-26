@@ -196,10 +196,9 @@ body{{background:url({bg}) 0 0/1080px 1920px no-repeat;font-family:P,sans-serif;
      box-shadow:0 0 0 2px #c9a85c, 0 18px 40px rgba(11,74,42,.16)}}
 #ph img{{width:100%;height:100%;object-fit:cover;border-radius:22px;display:block}}
 </style></head><body><div id="box">
-<div class="kick">{e(item["source"] or "")}</div>
 <div id="mid"><div id="h">{head_html}{sub_html}</div>{photo_html}<div class="bar"></div>
 <div class="time">{hh} {ampm} · بتوقيت الرياض</div></div>
-<div class="foot">{date}  |  المصدر: {e(item["source"] or "-")}</div></div>
+<div class="foot">{date}</div></div>
 <script>
 document.fonts.ready.then(()=>{{const h=document.getElementById('h'),m=document.getElementById('mid');
 let s={start};h.style.fontSize=s+'px';while(s>50&&(h.offsetHeight+{extra}>m.clientHeight)){{s-=4;h.style.fontSize=s+'px';}}
