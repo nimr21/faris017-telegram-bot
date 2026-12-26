@@ -13,9 +13,9 @@ MAX_AGE_HOURS = 3        # لا ترسل خبر أقدم من كذا
 MAX_PER_RUN = 8          # حد أقصى لكل تشغيل عشان ما تنزعج
 STATE_FILE = "data/sent_news.json"
 
-TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+TOKEN = re.sub(r"\s+", "", os.environ.get("TELEGRAM_BOT_TOKEN", ""))  # يشيل أي مسافة أو سطر جديد انلصق بالغلط
 # أكثر من شخص؟ افصل بينهم بفاصلة: 111,222,@my_channel
-CHAT_IDS = [c.strip() for c in os.environ.get("TELEGRAM_CHAT_ID", "").split(",") if c.strip()]
+CHAT_IDS = [re.sub(r"\s+", "", c) for c in re.split(r"[,،]", os.environ.get("TELEGRAM_CHAT_ID", "")) if c.strip()]
 
 def feed_url(q):
     return ("https://news.google.com/rss/search?q=" + urllib.parse.quote(q + " when:1d")
@@ -177,6 +177,56 @@ def send_raw(text):
     if not ok:
         raise RuntimeError("ما وصل لأحد")
 
+# ======================= المقاطع الرسمية =======================
+# قنوات يوتيوب رسمية (رقم القناة متأكد منه)
+YT_CHANNELS = {"قناة الإخبارية": "UCV01ajGl6nt09h40iDoHDNg"}
+VIDEO_WAIT_HOURS = 12      # كم ساعة يظل البوت يدوّر على مقطع للخبر
+STOP = set("في من على إلى الى عن مع بعد قبل خلال حول بين أن ان التي الذي هذا هذه تلك ذلك و أو او ثم قد لا ما لم لن كل عبر ضمن لدى عند".split())
+
+def words(t):
+    t = re.sub(r"[^\w\s]", " ", clean_title(t))
+    out = set()
+    for w in t.split():
+        w = re.sub(r"^(وال|بال|كال|فال|لل|ال|و)", "", w)
+        if len(w) >= 3 and w not in STOP:
+            out.add(w)
+    return out
+
+def fetch_videos():
+    vids = []
+    ns = {"a": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015"}
+    for name, cid in YT_CHANNELS.items():
+        try:
+            root = ET.fromstring(fetch("https://www.youtube.com/feeds/videos.xml?channel_id=" + cid))
+            for e in root.findall("a:entry", ns):
+                vid = e.findtext("yt:videoId", "", ns); title = e.findtext("a:title", "", ns)
+                pub = e.findtext("a:published", "", ns)
+                try:
+                    ts = time.mktime(time.strptime(pub[:19], "%Y-%m-%dT%H:%M:%S")) - time.timezone
+                except Exception:
+                    ts = time.time()
+                vids.append({"id": vid, "title": title, "ts": ts, "channel": name})
+        except Exception as ex:
+            print("تعذر جلب مقاطع", name, ex)
+    return vids
+
+def match_video(item, vids, used):
+    a = words(item["title"])
+    best, score = None, 0
+    for v in vids:
+        if v["id"] in used or v["ts"] < item["ts"] - 6 * 3600:
+            continue
+        b = words(v["title"]); common = len(a & b)
+        if common >= 3 and common / max(1, min(len(a), len(b))) >= 0.4 and common > score:
+            best, score = v, common
+    return best
+
+def send_video(item, v):
+    text = (f"🎥 <b>مقطع رسمي عن الخبر</b>\n{html.escape(v['title'])}\n"
+            f"📺 {html.escape(v['channel'])}\nhttps://www.youtube.com/watch?v={v['id']}")
+    send_raw(text)
+# =============================================================
+
 def send(item):
     caption = (f"🔴 <b>{html.escape(clean_title(item['title']))}</b>\n"
                f"<a href=\"{html.escape(item['link'])}\">اقرأ الخبر</a>")
@@ -218,14 +268,33 @@ def main():
                     and is_important(i["title"])], key=lambda i: i["ts"])
     if not state.get("first_run_done"):
         fresh = fresh[-3:]   # أول مرة: أحدث ٣ بس، بدون إغراق
+    pending = state.get("pending", [])
+    used = set(state.get("used_videos", []))
     sent = 0
     for it in fresh[-MAX_PER_RUN:]:
         try:
             send(it); sent += 1; time.sleep(1)
+            pending.append({"title": it["title"], "ts": it["ts"], "sent_at": time.time()})
         except Exception as e:
             print("فشل الإرسال:", e)
+    # دوّر على مقطع رسمي للأخبار اللي انرسلت (المقطع أحياناً ينزل بعد الخبر بساعات)
+    pending = [x for x in pending if time.time() - x["sent_at"] < VIDEO_WAIT_HOURS * 3600]
+    if pending:
+        vids = fetch_videos()
+        still = []
+        for x in pending:
+            v = match_video(x, vids, used)
+            if v:
+                try:
+                    send_video(x, v); used.add(v["id"]); print("أُرسل مقطع:", v["title"])
+                    continue
+                except Exception as e:
+                    print("فشل إرسال المقطع:", e)
+            still.append(x)
+        pending = still
     seen.update(i["key"] for i in items)
-    state = {"seen": list(seen)[-3000:], "first_run_done": True}
+    state = {"seen": list(seen)[-3000:], "first_run_done": True,
+             "pending": pending[-50:], "used_videos": list(used)[-500:]}
     os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
     json.dump(state, open(STATE_FILE, "w", encoding="utf-8"), ensure_ascii=False)
     print(f"أُرسل {sent} خبر")
